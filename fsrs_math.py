@@ -1,6 +1,7 @@
 from typing import Sequence
 
 DEFAULT_DECAY = -0.2
+S_MIN = 0.0001
 
 
 def power_forgetting_curve(t: float, s: float, decay: float = DEFAULT_DECAY) -> float:
@@ -15,7 +16,7 @@ def next_interval(s: float, r: float, decay: float = DEFAULT_DECAY) -> int:
 
 
 def fsrs7_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float:
-    s = max(float(s), 0.001)
+    s = max(float(s), S_MIN)
     t_over_s = max(float(t), 0.0) / s
 
     decay1 = -float(params[27])
@@ -38,7 +39,7 @@ def fsrs7_next_interval(
     stability: float, desired_retention: float, params: Sequence[float]
 ) -> int:
     desired_retention = min(max(float(desired_retention), 0.0001), 0.9999)
-    stability = max(float(stability), 0.001)
+    stability = max(float(stability), S_MIN)
     if desired_retention >= 0.9999:
         return 1
 

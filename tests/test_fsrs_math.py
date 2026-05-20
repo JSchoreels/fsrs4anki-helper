@@ -43,6 +43,27 @@ class TestFsrsMath(unittest.TestCase):
         self.assertLessEqual(abs(r_at_s90 - 0.9), abs(r_prev - 0.9))
         self.assertLessEqual(abs(r_at_s90 - 0.9), abs(r_next - 0.9))
 
+    def test_fsrs7_forgetting_curve_preserves_anki_minimum_stability(self):
+        params = [0.0] * 35
+        params[27] = 0.6
+        params[28] = 1.1
+        params[29] = 0.86
+        params[30] = 0.95
+        params[31] = 1.2
+        params[32] = 0.7
+        params[33] = 0.2
+        params[34] = 0.15
+
+        self.assertEqual(
+            fsrs7_forgetting_curve(1, 0.00001, params),
+            fsrs7_forgetting_curve(1, 0.0001, params),
+        )
+        self.assertNotEqual(
+            fsrs7_forgetting_curve(1, 0.0001, params),
+            fsrs7_forgetting_curve(1, 0.001, params),
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()
