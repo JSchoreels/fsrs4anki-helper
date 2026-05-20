@@ -26,7 +26,7 @@ def get_siblings(did=None, filter_flag=False, filtered_nid_string=""):
         THEN did
         ELSE odid
         END,
-        json_extract(data, '$.s'),
+        {fsrs_sql_stability_internal()},
         CASE WHEN odid==0 THEN due ELSE odue END
     FROM cards
     WHERE nid IN (
@@ -80,7 +80,7 @@ def get_siblings_when_review(card: Card):
         THEN did
         ELSE odid
         END,
-        json_extract(data, '$.s'),
+        {fsrs_sql_stability_internal()},
         CASE WHEN odid==0 THEN due ELSE odue END
     FROM cards
     WHERE nid = {card.nid}

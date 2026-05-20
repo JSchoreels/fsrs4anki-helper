@@ -4,7 +4,8 @@ from anki.template import TemplateRenderContext, TemplateRenderOutput
 from .configuration import Config
 from .utils import (
     fsrs_current_retrievability,
-    fsrs_s90,
+    fsrs_stability,
+    fsrs_stability_internal,
     get_last_review_date_and_interval,
     mw,
 )
@@ -47,8 +48,10 @@ def calc_s(ctx: TemplateRenderContext) -> str:
     card = ctx.card()
     if card.memory_state is None:
         return ""
-    stability = card.memory_state.stability
-    return t("x-days", count=fsrs_s90(card.id, stability))
+    stability = fsrs_stability(card.memory_state)
+    if stability is None:
+        return ""
+    return t("x-days", count=stability)
 
 
 def calc_d(ctx: TemplateRenderContext) -> str:
@@ -63,7 +66,9 @@ def calc_r(ctx: TemplateRenderContext) -> str:
     card = ctx.card()
     if card.memory_state is None:
         return ""
-    stability = card.memory_state.stability
+    stability = fsrs_stability_internal(card.memory_state)
+    if stability is None:
+        return ""
     last_review, _ = get_last_review_date_and_interval(card)
     elapsed_days = mw.col.sched.today - last_review
     retrievability = fsrs_current_retrievability(card.id, stability, elapsed_days)

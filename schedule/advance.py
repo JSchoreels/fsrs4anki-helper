@@ -48,7 +48,7 @@ def advance(did):
             ELSE odid
             END,
             ivl,
-            json_extract(data, '$.s'),
+            {fsrs_sql_stability_internal()},
             CASE WHEN odid==0
             THEN {mw.col.sched.today} - (due - ivl)
             ELSE {mw.col.sched.today} - (odue - ivl)
@@ -65,7 +65,7 @@ def advance(did):
     # x[0]: cid
     # x[1]: did
     # x[2]: interval
-    # x[3]: stability
+    # x[3]: internal stability
     # x[4]: elapsed days
     # x[5]: desired retention
     # x[6]: target interval

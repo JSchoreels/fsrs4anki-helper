@@ -449,16 +449,21 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
     fsrs.desired_retention = get_effective_dr(card, fsrs.desired_retention)
     if recompute:
         memory_state = mw.col.compute_memory_state(cid)
-        s = memory_state.stability
+        s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
         if s is None or d is None:
             return None, False
-        card.memory_state = FSRSMemoryState(stability=s, difficulty=d)
+        card.memory_state = FSRSMemoryState(
+            stability=memory_state.stability,
+            difficulty=d,
+        )
+        if hasattr(card.memory_state, "stability_internal"):
+            card.memory_state.stability_internal = s
         if hasattr(memory_state, "decay") and hasattr(card, "decay"):
             card.decay = memory_state.decay
     elif card.memory_state:
         memory_state = card.memory_state
-        s = memory_state.stability
+        s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
     else:
         return None, False

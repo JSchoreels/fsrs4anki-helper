@@ -20,6 +20,7 @@ from aqt.utils import tooltip
 from ..i18n import t
 from ..utils import (
     fsrs_current_retrievability,
+    fsrs_stability_internal,
     get_last_review_date_and_interval,
     update_card_due_ivl,
     write_custom_data,
@@ -77,7 +78,7 @@ def _append_log_entry(log_path: Optional[Path], break_card: BreakCard, new_due: 
 
 def _ensure_memory_state(card: Card) -> Optional[FSRSMemoryState]:
     if card.memory_state:
-        stability = card.memory_state.stability
+        stability = fsrs_stability_internal(card.memory_state)
         difficulty = card.memory_state.difficulty
         if stability is not None and difficulty is not None:
             return card.memory_state
@@ -91,6 +92,9 @@ def _ensure_memory_state(card: Card) -> Optional[FSRSMemoryState]:
     card.memory_state = FSRSMemoryState(
         stability=memory_state.stability, difficulty=memory_state.difficulty
     )
+    internal_stability = fsrs_stability_internal(memory_state)
+    if internal_stability is not None and hasattr(card.memory_state, "stability_internal"):
+        card.memory_state.stability_internal = internal_stability
     if hasattr(memory_state, "decay") and hasattr(card, "decay"):
         card.decay = memory_state.decay
     return card.memory_state
@@ -155,11 +159,15 @@ def _build_break_card(
     true_due = card.odue if card.odid else card.due
     original_interval = max(1, true_due - last_review)
 
+    stability = fsrs_stability_internal(memory_state)
+    if stability is None:
+        return None
+
     return BreakCard(
         card=card,
         original_due=true_due,
         last_review=last_review,
-        stability=memory_state.stability,
+        stability=stability,
         original_interval=original_interval,
     )
 

@@ -37,7 +37,7 @@ def retention_stability(lim) -> tuple:
             THEN {mw.col.sched.today} - (due - ivl)
             ELSE {mw.col.sched.today} - (odue - ivl)
         END
-        ,json_extract(data, '$.s')
+        ,{fsrs_sql_stability_internal()}
     FROM cards c1
     WHERE queue != 0 AND queue != -1
     AND data != ''

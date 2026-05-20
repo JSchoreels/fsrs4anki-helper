@@ -15,3 +15,15 @@ or raises an error, FSRS Helper keeps the base deck/preset desired retention.
 When a review card is rescheduled, FSRS Helper writes the desired retention used
 for the calculation back to `card.desired_retention`, updates the card interval
 and due date, and marks custom data key `v` as `reschedule`.
+
+## FSRS Stability Data
+
+On this Anki fork, `card.data.s` and `memory_state.stability` are the S90 value:
+the interval, in days, where retrievability reaches 90%. FSRS Helper uses this
+value for display and `prop:s`-style output.
+
+FSRS interval and retrievability calculations require the model's internal
+stability. New card data stores that value in `card.data.s_int`, exposed in
+Python as `memory_state.stability_internal`. When `s_int` or
+`stability_internal` is missing, FSRS Helper falls back to `s`/`stability` for
+legacy card data.

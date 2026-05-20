@@ -191,6 +191,28 @@ def next_interval(s, r, decay=DECAY):
     return fsrs_math.next_interval(s, r, decay)
 
 
+def fsrs_stability(memory_state) -> float | None:
+    if memory_state is None:
+        return None
+    stability = getattr(memory_state, "stability", None)
+    if not isinstance(stability, (int, float)):
+        return None
+    return float(stability)
+
+
+def fsrs_stability_internal(memory_state) -> float | None:
+    if memory_state is None:
+        return None
+    stability = getattr(memory_state, "stability_internal", None)
+    if not isinstance(stability, (int, float)):
+        return fsrs_stability(memory_state)
+    return float(stability)
+
+
+def fsrs_sql_stability_internal() -> str:
+    return "COALESCE(json_extract(data, '$.s_int'), json_extract(data, '$.s'))"
+
+
 def fsrs_current_retrievability(card_id: int, stability: float, elapsed_days: float) -> float:
     elapsed_days = max(elapsed_days, 0.0)
     if hasattr(mw.col, "fsrs_current_retrievability"):

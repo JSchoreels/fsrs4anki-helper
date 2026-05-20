@@ -72,7 +72,7 @@ def flatten_background(did, desired_flatten_limit):
         FROM (
             SELECT id,
                 {true_due} AS true_due,
-                json_extract(data, '$.s') AS stability
+                {fsrs_sql_stability_internal()} AS stability
             FROM cards
             WHERE true_due >= {today}
             AND data != ''
@@ -99,7 +99,7 @@ def flatten_background(did, desired_flatten_limit):
     cards_backlog = mw.col.db.all(f"""
     SELECT id,
         {true_due} AS true_due,
-        json_extract(data, '$.s') AS stability
+        {fsrs_sql_stability_internal()} AS stability
     FROM cards
     WHERE true_due < {today}
     AND data != '' 
@@ -156,7 +156,10 @@ def flatten_background(did, desired_flatten_limit):
             card = update_card_due_ivl(card, new_ivl)
             write_custom_data(card, "v", "flatten")
             flattened_cards.append(card)
-            stability = card.memory_state.stability
+            stability = fsrs_stability_internal(card.memory_state)
+            if stability is None:
+                cnt += 1
+                continue
             prev_target_rs.append(fsrs_current_retrievability(card.id, stability, ivl))
             new_target_rs.append(
                 fsrs_current_retrievability(card.id, stability, new_ivl)

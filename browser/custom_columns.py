@@ -67,8 +67,11 @@ class TargetRetrievabilityColumn(CustomColumn):
             return t("not-available")
         if not card.memory_state:
             return t("not-available")
+        stability = fsrs_stability_internal(card.memory_state)
+        if stability is None:
+            return t("not-available")
         retrievability = fsrs_current_retrievability(
-            card.id, card.memory_state.stability, card.ivl
+            card.id, stability, card.ivl
         )
         return f"{retrievability * 100:.2f}%"
 
