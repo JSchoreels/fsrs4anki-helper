@@ -29,6 +29,7 @@ REQUIRED_FILES = {
     "schedule/flatten.py",
     "schedule/postpone.py",
     "schedule/remedy.py",
+    "schedule/reschedule_benchmark.py",
     "schedule/reschedule.py",
     "schedule/reset.py",
     "schedule/schedule_break.py",

@@ -81,6 +81,38 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
 
         self.assertEqual(self.utils.get_effective_dr(object(), 0.9), 0.95)
 
+    def test_get_effective_dr_passes_latest_review_grade_when_supported(self):
+        card = types.SimpleNamespace(id=123)
+        self.utils.mw.col = types.SimpleNamespace(
+            get_review_logs=lambda _cid: [
+                types.SimpleNamespace(button_chosen=1, review_kind=1)
+            ]
+        )
+        module = types.ModuleType("dynamic_desired_retention")
+
+        def effective_desired_retention(
+            *, collection, card, current_desired_retention, answer_grade=None
+        ):
+            return 0.95 if answer_grade == "again" else current_desired_retention
+
+        module.effective_desired_retention = effective_desired_retention
+        sys.modules["dynamic_desired_retention"] = module
+
+        self.assertEqual(self.utils.get_effective_dr(card, 0.9), 0.95)
+
+    def test_get_effective_dr_keeps_resolver_when_grade_lookup_fails(self):
+        module = types.ModuleType("dynamic_desired_retention")
+
+        def effective_desired_retention(
+            *, collection, card, current_desired_retention, answer_grade=None
+        ):
+            return current_desired_retention + 0.01
+
+        module.effective_desired_retention = effective_desired_retention
+        sys.modules["dynamic_desired_retention"] = module
+
+        self.assertEqual(self.utils.get_effective_dr(object(), 0.9), 0.91)
+
     def test_get_effective_dr_falls_back_when_resolver_fails(self):
         module = types.ModuleType("dynamic_desired_retention")
 
@@ -91,6 +123,48 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
         sys.modules["dynamic_desired_retention"] = module
 
         self.assertEqual(self.utils.get_effective_dr(object(), 0.9), 0.9)
+
+    def test_base_desired_retention_uses_core_fsrs_source(self):
+        card = types.SimpleNamespace(id=123)
+        self.utils.mw.col = types.SimpleNamespace(
+            compute_memory_state=lambda _cid: types.SimpleNamespace(
+                desired_retention=0.86
+            )
+        )
+
+        self.assertEqual(
+            self.utils.fsrs_base_desired_retention_for_card(card, 0.9),
+            0.86,
+        )
+
+    def test_base_desired_retention_falls_back_when_core_resolution_fails(self):
+        card = types.SimpleNamespace(id=123)
+
+        def fail(_cid):
+            raise RuntimeError("missing backend method")
+
+        self.utils.mw.col = types.SimpleNamespace(compute_memory_state=fail)
+
+        self.assertEqual(
+            self.utils.fsrs_base_desired_retention_for_card(card, 0.9),
+            0.9,
+        )
+
+    def test_card_effective_dr_applies_dynamic_dr_after_core_fsrs_source(self):
+        card = types.SimpleNamespace(id=123)
+        self.utils.mw.col = types.SimpleNamespace(
+            compute_memory_state=lambda _cid: types.SimpleNamespace(
+                desired_retention=0.86
+            )
+        )
+        module = types.ModuleType("dynamic_desired_retention")
+        module.effective_desired_retention = (
+            lambda *, collection, card, current_desired_retention: current_desired_retention
+            + 0.01
+        )
+        sys.modules["dynamic_desired_retention"] = module
+
+        self.assertEqual(self.utils.get_card_effective_dr(card, 0.9), 0.87)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import inspect
 import time
 from anki.decks import DeckManager
 from aqt.utils import askUser
@@ -31,6 +32,13 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 _dynamic_dr_warning_logged = False
+_fsrs_source_warning_logged = False
+_GRADE_BY_BUTTON_CHOSEN = {
+    1: "again",
+    2: "hard",
+    3: "good",
+    4: "easy",
+}
 
 
 def RepresentsInt(s):
@@ -387,6 +395,53 @@ def get_dr(deck_manager: DeckManager, did: int):
     )
 
 
+def fsrs_base_desired_retention_for_card(card: Card, fallback: float) -> float:
+    compute_memory_state = getattr(mw.col, "compute_memory_state", None)
+    if not callable(compute_memory_state):
+        return fallback
+
+    try:
+        memory_state = compute_memory_state(card.id)
+    except Exception:
+        _log_fsrs_source_warning_once(
+            "failed to resolve FSRS base desired retention for card %s; using deck fallback",
+            getattr(card, "id", None),
+            exc_info=True,
+        )
+        return fallback
+
+    desired_retention = getattr(memory_state, "desired_retention", None)
+    if isinstance(desired_retention, (int, float)) and 0 < desired_retention <= 1:
+        return float(desired_retention)
+    return fallback
+
+
+def get_card_effective_dr(card: Card, fallback_desired_retention: float) -> float:
+    return get_effective_dr(
+        card,
+        fsrs_base_desired_retention_for_card(card, fallback_desired_retention),
+    )
+
+
+def latest_review_grade_for_card(card: Card) -> str | None:
+    revlogs = filter_revlogs(get_revlogs(card.id))
+    if not revlogs:
+        return None
+
+    button_chosen = getattr(revlogs[0], "button_chosen", None)
+    if not isinstance(button_chosen, int):
+        button_chosen = getattr(revlogs[0], "ease", None)
+    return _GRADE_BY_BUTTON_CHOSEN.get(button_chosen)
+
+
+def _log_fsrs_source_warning_once(message: str, *args, **kwargs) -> None:
+    global _fsrs_source_warning_logged
+    if _fsrs_source_warning_logged:
+        return
+    _fsrs_source_warning_logged = True
+    logger.warning(message, *args, **kwargs)
+
+
 def _log_dynamic_dr_warning_once(message: str, *args, **kwargs) -> None:
     global _dynamic_dr_warning_logged
     if _dynamic_dr_warning_logged:
@@ -418,11 +473,24 @@ def get_effective_dr(card: Card, base_desired_retention: float) -> float:
         return base_desired_retention
 
     try:
-        desired_retention = effective_desired_retention(
-            collection=mw.col,
-            card=card,
-            current_desired_retention=base_desired_retention,
-        )
+        kwargs = {
+            "collection": mw.col,
+            "card": card,
+            "current_desired_retention": base_desired_retention,
+        }
+        if _resolver_accepts_answer_grade(effective_desired_retention):
+            try:
+                answer_grade = latest_review_grade_for_card(card)
+            except Exception:
+                logger.debug(
+                    "failed to resolve latest review grade for card %s",
+                    getattr(card, "id", None),
+                    exc_info=True,
+                )
+                answer_grade = None
+            if answer_grade is not None:
+                kwargs["answer_grade"] = answer_grade
+        desired_retention = effective_desired_retention(**kwargs)
     except Exception:
         _log_dynamic_dr_warning_once(
             "dynamic desired retention resolver failed", exc_info=True
@@ -434,3 +502,15 @@ def get_effective_dr(card: Card, base_desired_retention: float) -> float:
         if desired_retention is None
         else float(desired_retention)
     )
+
+
+def _resolver_accepts_answer_grade(resolver) -> bool:
+    try:
+        signature = inspect.signature(resolver)
+    except (TypeError, ValueError):
+        return False
+
+    for parameter in signature.parameters.values():
+        if parameter.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+    return "answer_grade" in signature.parameters

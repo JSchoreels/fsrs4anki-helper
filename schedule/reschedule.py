@@ -1,3 +1,4 @@
+import logging
 import random
 import time
 from collections import defaultdict
@@ -21,6 +22,10 @@ from ..configuration import Config
 from ..i18n import t
 from ..utils import *
 from .disperse_siblings import disperse_siblings
+from .reschedule_benchmark import RescheduleBenchmark
+
+
+logger = logging.getLogger(__name__)
 
 
 def check_review_distribution(actual_reviews: List[int], percentages: List[float]):
@@ -309,10 +314,13 @@ def reschedule_background(
     apply_easy_days=False,
     auto_reschedule=False,
 ):
-    config = Config()
-    config.load()
+    benchmark = RescheduleBenchmark()
+    with benchmark.measure("config_load"):
+        config = Config()
+        config.load()
 
-    fsrs = FSRS()
+    with benchmark.measure("fsrs_setup"):
+        fsrs = FSRS()
     fsrs.reschedule_threshold = config.reschedule_threshold
     did_query = None
     if did is not None:
@@ -321,14 +329,15 @@ def reschedule_background(
 
     fsrs.apply_easy_days = apply_easy_days
     if fsrs.load_balancer_enabled or easy_specific_due_dates:
-        fsrs.set_load_balance()
-        fsrs.easy_specific_due_dates = list(easy_specific_due_dates)
+        with benchmark.measure("load_balance_setup"):
+            fsrs.set_load_balance()
+            fsrs.easy_specific_due_dates = list(easy_specific_due_dates)
 
-        for easy_date_str in config.easy_dates:
-            easy_date = datetime.strptime(easy_date_str, "%Y-%m-%d").date()
-            specific_due = fsrs.today + (easy_date - fsrs.current_date).days
-            if specific_due not in fsrs.easy_specific_due_dates:
-                fsrs.easy_specific_due_dates.append(specific_due)
+            for easy_date_str in config.easy_dates:
+                easy_date = datetime.strptime(easy_date_str, "%Y-%m-%d").date()
+                specific_due = fsrs.today + (easy_date - fsrs.current_date).days
+                if specific_due not in fsrs.easy_specific_due_dates:
+                    fsrs.easy_specific_due_dates.append(specific_due)
 
     if recent:
         today_cutoff = mw.col.sched.day_cutoff
@@ -359,23 +368,25 @@ def reschedule_background(
         else ""
     )
 
-    cid_did_nid = mw.col.db.all(f"""
-        SELECT
-            id,
-            CASE WHEN odid==0
-            THEN did
-            ELSE odid
-            END,
-            nid
-        FROM cards
-        WHERE queue NOT IN ({QUEUE_TYPE_SUSPENDED}, {QUEUE_TYPE_NEW}, {QUEUE_TYPE_PREVIEW})
-        {did_query if did_query is not None else ""}
-        {recent_query if recent else ""}
-        {filter_query if filter_flag else ""}
-        {skip_query}
-        ORDER BY ivl
-    """)
+    with benchmark.measure("card_query"):
+        cid_did_nid = mw.col.db.all(f"""
+            SELECT
+                id,
+                CASE WHEN odid==0
+                THEN did
+                ELSE odid
+                END,
+                nid
+            FROM cards
+            WHERE queue NOT IN ({QUEUE_TYPE_SUSPENDED}, {QUEUE_TYPE_NEW}, {QUEUE_TYPE_PREVIEW})
+            {did_query if did_query is not None else ""}
+            {recent_query if recent else ""}
+            {filter_query if filter_flag else ""}
+            {skip_query}
+            ORDER BY ivl
+        """)
     total_cnt = len(cid_did_nid)
+    benchmark.set_count("eligible_cards", total_cnt)
     mw.taskman.run_on_main(
         lambda: mw.progress.start(
             label=t("reschedule-label"), max=total_cnt, immediate=True
@@ -401,41 +412,45 @@ def reschedule_background(
     rescheduled_cards = []
     filtered_nids = set()
     undo_entry = mw.col.add_custom_undo_entry(t("reschedule"))
-    for (
-        cid,
-        did,
-        nid,
-        desired_retention,
-        maximum_interval,
-    ) in cards:
-        if cancelled:
-            break
-        fsrs.desired_retention = desired_retention
-        fsrs.maximum_interval = maximum_interval
-        fsrs.did = did
-        card, interval_updated = reschedule_card(
-            cid, fsrs, filter_flag, auto_reschedule
-        )
-        if card is None:
-            continue
-        rescheduled_cards.append(card)
-        if interval_updated:
-            filtered_nids.add(nid)
-            cnt += 1
-        if cnt % 500 == 0:
-            mw.taskman.run_on_main(
-                lambda: mw.progress.update(
-                    label=t("reschedule-progress", count=cnt, total=total_cnt),
-                    value=cnt,
-                    max=total_cnt,
-                )
+    with benchmark.measure("card_loop"):
+        for (
+            cid,
+            did,
+            nid,
+            desired_retention,
+            maximum_interval,
+        ) in cards:
+            if cancelled:
+                break
+            fsrs.desired_retention = desired_retention
+            fsrs.maximum_interval = maximum_interval
+            fsrs.did = did
+            card, interval_updated = reschedule_card(
+                cid, fsrs, filter_flag, auto_reschedule
             )
-            if mw.progress.want_cancel():
-                cancelled = True
+            if card is None:
+                continue
+            rescheduled_cards.append(card)
+            if interval_updated:
+                filtered_nids.add(nid)
+                cnt += 1
+            if cnt % 500 == 0:
+                mw.taskman.run_on_main(
+                    lambda: mw.progress.update(
+                        label=t("reschedule-progress", count=cnt, total=total_cnt),
+                        value=cnt,
+                        max=total_cnt,
+                    )
+                )
+                if mw.progress.want_cancel():
+                    cancelled = True
 
-    mw.col.update_cards(rescheduled_cards)
-    mw.col.merge_undo_entries(undo_entry)
+    benchmark.set_count("updated_cards", cnt)
+    with benchmark.measure("card_update"):
+        mw.col.update_cards(rescheduled_cards)
+        mw.col.merge_undo_entries(undo_entry)
     finish_text = t("reschedule-result", count=cnt)
+    logger.info("reschedule benchmark: %s", benchmark.summary())
 
     if config.auto_disperse_after_reschedule:
         filtered_nid_string = ids2str(filtered_nids)
@@ -446,9 +461,15 @@ def reschedule_background(
 
 def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
     card = mw.col.get_card(cid)
-    fsrs.desired_retention = get_effective_dr(card, fsrs.desired_retention)
+    base_desired_retention = fsrs.desired_retention
     if recompute:
         memory_state = mw.col.compute_memory_state(cid)
+        computed_desired_retention = getattr(memory_state, "desired_retention", None)
+        if (
+            isinstance(computed_desired_retention, (int, float))
+            and 0 < computed_desired_retention <= 1
+        ):
+            base_desired_retention = float(computed_desired_retention)
         s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
         if s is None or d is None:
@@ -462,11 +483,16 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
         if hasattr(memory_state, "decay") and hasattr(card, "decay"):
             card.decay = memory_state.decay
     elif card.memory_state:
+        base_desired_retention = fsrs_base_desired_retention_for_card(
+            card,
+            base_desired_retention,
+        )
         memory_state = card.memory_state
         s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
     else:
         return None, False
+    fsrs.desired_retention = get_effective_dr(card, base_desired_retention)
 
     if card.type == CARD_TYPE_REV:
         fsrs.set_card(card)

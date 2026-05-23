@@ -59,13 +59,14 @@ def get_siblings(did=None, filter_flag=False, filtered_nid_string=""):
             }
 
         config = deck_config_cache[did]
+        card = mw.col.get_card(cid)
         nid_siblings_dict[nid].append(
             (
                 cid,
                 did,
                 stability,
                 due,
-                config["dr"],
+                get_card_effective_dr(card, config["dr"]),
                 config["max_ivl"],
             )
         )
@@ -89,17 +90,17 @@ def get_siblings_when_review(card: Card):
     AND type = 2
     AND queue != -1
     """)
-    siblings = map(
-        lambda x: (
-            x
-            + [
-                get_dr(mw.col.decks, x[1]),
-                mw.col.decks.config_dict_for_deck_id(x[1])["rev"]["maxIvl"],
-            ]
-        ),
-        siblings,
-    )
-    return list(siblings)
+    return [_sibling_with_scheduling_context(sibling) for sibling in siblings]
+
+
+def _sibling_with_scheduling_context(sibling):
+    cid, did, *_ = sibling
+    card = mw.col.get_card(cid)
+    fallback_desired_retention = get_dr(mw.col.decks, did)
+    return sibling + [
+        get_card_effective_dr(card, fallback_desired_retention),
+        mw.col.decks.config_dict_for_deck_id(did)["rev"]["maxIvl"],
+    ]
 
 
 def get_due_range(cid, stability, due, desired_retention, maximum_interval):

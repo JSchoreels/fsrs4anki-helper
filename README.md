@@ -50,6 +50,10 @@ Installation link: https://ankiweb.net/shared/info/759844606
 
 Rescheduling can calculate the memory states and intervals based on each card's review history and the parameters from the Scheduler code. These parameters can be personalized with the FSRS Optimizer.
 
+When Anki exposes card-level FSRS source resolution, FSRS Helper asks Anki core
+for each card's FSRS parameters and base desired retention. This keeps
+rescheduling compatible with add-ons that dynamically select FSRS presets.
+
 **Note**: For cards that have been reviewed multiple times using Anki's default algorithm, rescheduling may give different intervals than the Scheduler because the Scheduler can't access the full review history when running. In this case, the intervals given by rescheduling will be more accurate. But after rescheduling once, there will be no difference between the two.
 
 ![image](https://github.com/user-attachments/assets/1ca82fe5-9750-4586-97ec-55ef8c9f39df)
