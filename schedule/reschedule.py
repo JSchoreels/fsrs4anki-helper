@@ -492,7 +492,8 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
         d = memory_state.difficulty
     else:
         return None, False
-    fsrs.desired_retention = get_effective_dr(card, base_desired_retention)
+    effective_dr = get_effective_desired_retention(card, base_desired_retention)
+    fsrs.desired_retention = effective_dr.desired_retention
 
     if card.type == CARD_TYPE_REV:
         fsrs.set_card(card)
@@ -519,7 +520,9 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
                 else:
                     return None, False
 
-        new_ivl = fsrs.next_interval(s)
+        new_ivl = apply_effective_dr_interval_bounds(
+            fsrs.next_interval(s), effective_dr
+        )
         due_before = card.odue if card.odid else card.due
         card = update_card_due_ivl(card, new_ivl)
         write_custom_data(card, "v", "reschedule")

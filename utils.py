@@ -3,6 +3,7 @@ import logging
 import math
 import inspect
 import time
+from dataclasses import dataclass
 from anki.decks import DeckManager
 from aqt.utils import askUser
 from typing import List
@@ -39,6 +40,13 @@ _GRADE_BY_BUTTON_CHOSEN = {
     3: "good",
     4: "easy",
 }
+
+
+@dataclass(frozen=True)
+class EffectiveDesiredRetention:
+    desired_retention: float
+    minimum_interval: int | None = None
+    maximum_interval: int | None = None
 
 
 def RepresentsInt(s):
@@ -417,9 +425,19 @@ def fsrs_base_desired_retention_for_card(card: Card, fallback: float) -> float:
 
 
 def get_card_effective_dr(card: Card, fallback_desired_retention: float) -> float:
-    return get_effective_dr(
+    return get_effective_desired_retention(
         card,
         fsrs_base_desired_retention_for_card(card, fallback_desired_retention),
+    ).desired_retention
+
+
+def get_effective_desired_retention(
+    card: Card, base_desired_retention: float
+) -> EffectiveDesiredRetention:
+    return _get_effective_desired_retention(
+        card,
+        base_desired_retention,
+        include_interval_bounds=True,
     )
 
 
@@ -451,8 +469,27 @@ def _log_dynamic_dr_warning_once(message: str, *args, **kwargs) -> None:
 
 
 def get_effective_dr(card: Card, base_desired_retention: float) -> float:
+    return _get_effective_desired_retention(
+        card,
+        base_desired_retention,
+        include_interval_bounds=False,
+    ).desired_retention
+
+
+def _get_effective_desired_retention(
+    card: Card, base_desired_retention: float, include_interval_bounds: bool
+) -> EffectiveDesiredRetention:
     try:
-        from dynamic_desired_retention import effective_desired_retention
+        import dynamic_desired_retention
+
+        effective_desired_retention = getattr(
+            dynamic_desired_retention, "effective_desired_retention"
+        )
+        effective_desired_retention_info = (
+            getattr(dynamic_desired_retention, "effective_desired_retention_info", None)
+            if include_interval_bounds
+            else None
+        )
     except ModuleNotFoundError as exc:
         if exc.name == "dynamic_desired_retention":
             logger.debug("dynamic desired retention resolver is not installed")
@@ -460,17 +497,17 @@ def get_effective_dr(card: Card, base_desired_retention: float) -> float:
             _log_dynamic_dr_warning_once(
                 "dynamic desired retention resolver import failed: %s", exc
             )
-        return base_desired_retention
-    except ImportError as exc:
+        return EffectiveDesiredRetention(base_desired_retention)
+    except (ImportError, AttributeError) as exc:
         _log_dynamic_dr_warning_once(
             "dynamic desired retention resolver is unavailable: %s", exc
         )
-        return base_desired_retention
+        return EffectiveDesiredRetention(base_desired_retention)
     except Exception:
         _log_dynamic_dr_warning_once(
             "dynamic desired retention resolver import failed", exc_info=True
         )
-        return base_desired_retention
+        return EffectiveDesiredRetention(base_desired_retention)
 
     try:
         kwargs = {
@@ -490,18 +527,59 @@ def get_effective_dr(card: Card, base_desired_retention: float) -> float:
                 answer_grade = None
             if answer_grade is not None:
                 kwargs["answer_grade"] = answer_grade
+        if effective_desired_retention_info is not None:
+            result = effective_desired_retention_info(**kwargs)
+            return _normalize_effective_desired_retention_result(
+                result, base_desired_retention
+            )
+
         desired_retention = effective_desired_retention(**kwargs)
     except Exception:
         _log_dynamic_dr_warning_once(
             "dynamic desired retention resolver failed", exc_info=True
         )
-        return base_desired_retention
+        return EffectiveDesiredRetention(base_desired_retention)
 
-    return (
+    desired_retention = (
         base_desired_retention
         if desired_retention is None
         else float(desired_retention)
     )
+    return EffectiveDesiredRetention(desired_retention)
+
+
+def _normalize_effective_desired_retention_result(
+    result, base_desired_retention: float
+) -> EffectiveDesiredRetention:
+    desired_retention = getattr(result, "desired_retention", result)
+    if desired_retention is None:
+        desired_retention = base_desired_retention
+
+    return EffectiveDesiredRetention(
+        desired_retention=float(desired_retention),
+        minimum_interval=_optional_positive_interval(
+            getattr(result, "minimum_interval", None)
+        ),
+        maximum_interval=_optional_positive_interval(
+            getattr(result, "maximum_interval", None)
+        ),
+    )
+
+
+def _optional_positive_interval(value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
+def apply_effective_dr_interval_bounds(
+    interval: int, effective_dr: EffectiveDesiredRetention
+) -> int:
+    if effective_dr.minimum_interval is not None:
+        interval = max(interval, effective_dr.minimum_interval)
+    if effective_dr.maximum_interval is not None:
+        interval = min(interval, effective_dr.maximum_interval)
+    return interval
 
 
 def _resolver_accepts_answer_grade(resolver) -> bool:

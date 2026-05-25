@@ -81,6 +81,63 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
 
         self.assertEqual(self.utils.get_effective_dr(object(), 0.9), 0.95)
 
+    def test_get_effective_desired_retention_uses_interval_bounds_when_available(self):
+        module = types.ModuleType("dynamic_desired_retention")
+        module.effective_desired_retention = (
+            lambda *, collection, card, current_desired_retention: 0.95
+        )
+        module.effective_desired_retention_info = (
+            lambda *, collection, card, current_desired_retention: types.SimpleNamespace(
+                desired_retention=0.95,
+                minimum_interval=10,
+                maximum_interval=30,
+            )
+        )
+        sys.modules["dynamic_desired_retention"] = module
+
+        result = self.utils.get_effective_desired_retention(object(), 0.9)
+
+        self.assertEqual(result.desired_retention, 0.95)
+        self.assertEqual(result.minimum_interval, 10)
+        self.assertEqual(result.maximum_interval, 30)
+
+    def test_get_effective_desired_retention_falls_back_to_legacy_resolver(self):
+        module = types.ModuleType("dynamic_desired_retention")
+        module.effective_desired_retention = (
+            lambda *, collection, card, current_desired_retention: 0.95
+        )
+        sys.modules["dynamic_desired_retention"] = module
+
+        result = self.utils.get_effective_desired_retention(object(), 0.9)
+
+        self.assertEqual(result.desired_retention, 0.95)
+        self.assertIsNone(result.minimum_interval)
+        self.assertIsNone(result.maximum_interval)
+
+    def test_apply_effective_dr_interval_bounds(self):
+        self.assertEqual(
+            self.utils.apply_effective_dr_interval_bounds(
+                5,
+                self.utils.EffectiveDesiredRetention(
+                    desired_retention=0.9,
+                    minimum_interval=10,
+                    maximum_interval=30,
+                ),
+            ),
+            10,
+        )
+        self.assertEqual(
+            self.utils.apply_effective_dr_interval_bounds(
+                40,
+                self.utils.EffectiveDesiredRetention(
+                    desired_retention=0.9,
+                    minimum_interval=10,
+                    maximum_interval=30,
+                ),
+            ),
+            30,
+        )
+
     def test_get_effective_dr_passes_latest_review_grade_when_supported(self):
         card = types.SimpleNamespace(id=123)
         self.utils.mw.col = types.SimpleNamespace(

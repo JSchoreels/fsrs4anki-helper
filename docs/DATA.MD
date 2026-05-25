@@ -15,6 +15,14 @@ from review history, maps the answer button to `again`, `hard`, `good`, or
 `easy`, and passes that grade so current grade rules can be applied during
 rescheduling.
 
+When the installed Dynamic Desired Retention add-on exposes
+`effective_desired_retention_info()`, FSRS Helper uses that richer read instead.
+It includes the same effective desired retention plus optional minimum and
+maximum interval bounds from the matched field-rule slice. FSRS Helper applies
+those bounds to the rescheduled interval after its normal FSRS interval, fuzz,
+load-balance, and easy-day calculation. Older Dynamic Desired Retention versions
+without the richer API continue to use the desired-retention-only resolver.
+
 If the optional add-on is missing, does not expose the resolver, returns `None`,
 or raises an error, FSRS Helper keeps the base deck/preset desired retention.
 
@@ -22,7 +30,9 @@ or raises an error, FSRS Helper keeps the base deck/preset desired retention.
 
 When a review card is rescheduled, FSRS Helper writes the desired retention used
 for the calculation back to `card.desired_retention`, updates the card interval
-and due date, and marks custom data key `v` as `reschedule`.
+and due date, and marks custom data key `v` as `reschedule`. If Dynamic Desired
+Retention supplied interval bounds for the matched field-rule slice, the written
+interval is clamped to those bounds before the due date is updated.
 
 ## Reschedule Benchmark Logging
 
