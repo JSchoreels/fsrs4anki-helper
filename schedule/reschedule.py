@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import logging
 import random
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, List
 
@@ -26,6 +29,16 @@ from .reschedule_benchmark import RescheduleBenchmark
 
 
 logger = logging.getLogger(__name__)
+RESCHEDULE_BATCH_SIZE = 500
+
+
+@dataclass
+class PreparedRescheduleCard:
+    card: Card
+    base_desired_retention: float
+    stability: float
+    difficulty: float
+    recompute: bool
 
 
 def check_review_distribution(actual_reviews: List[int], percentages: List[float]):
@@ -412,6 +425,7 @@ def reschedule_background(
     rescheduled_cards = []
     filtered_nids = set()
     undo_entry = mw.col.add_custom_undo_entry(t("reschedule"))
+    prepared_batch = []
     with benchmark.measure("card_loop"):
         for (
             cid,
@@ -425,25 +439,41 @@ def reschedule_background(
             fsrs.desired_retention = desired_retention
             fsrs.maximum_interval = maximum_interval
             fsrs.did = did
-            card, interval_updated = reschedule_card(
-                cid, fsrs, filter_flag, auto_reschedule
+            prepared = prepare_reschedule_card(
+                cid,
+                desired_retention,
+                recompute=True,
             )
-            if card is None:
+            if prepared is None:
                 continue
-            rescheduled_cards.append(card)
-            if interval_updated:
-                filtered_nids.add(nid)
-                cnt += 1
-            if cnt % 500 == 0:
-                mw.taskman.run_on_main(
-                    lambda: mw.progress.update(
-                        label=t("reschedule-progress", count=cnt, total=total_cnt),
-                        value=cnt,
-                        max=total_cnt,
-                    )
+            prepared_batch.append(
+                (prepared, did, nid, desired_retention, maximum_interval)
+            )
+
+            if len(prepared_batch) >= RESCHEDULE_BATCH_SIZE:
+                batch_cards, batch_nids, batch_cnt = reschedule_prepared_batch(
+                    prepared_batch,
+                    fsrs,
+                    auto_reschedule,
+                    benchmark,
                 )
-                if mw.progress.want_cancel():
-                    cancelled = True
+                rescheduled_cards.extend(batch_cards)
+                filtered_nids.update(batch_nids)
+                cnt += batch_cnt
+                prepared_batch = []
+                cancelled = update_reschedule_progress(cnt, total_cnt)
+
+        if not cancelled and prepared_batch:
+            batch_cards, batch_nids, batch_cnt = reschedule_prepared_batch(
+                prepared_batch,
+                fsrs,
+                auto_reschedule,
+                benchmark,
+            )
+            rescheduled_cards.extend(batch_cards)
+            filtered_nids.update(batch_nids)
+            cnt += batch_cnt
+            cancelled = update_reschedule_progress(cnt, total_cnt)
 
     benchmark.set_count("updated_cards", cnt)
     with benchmark.measure("card_update"):
@@ -459,9 +489,70 @@ def reschedule_background(
     return (cnt, finish_text)
 
 
-def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
+def reschedule_prepared_batch(
+    prepared_cards,
+    fsrs: FSRS,
+    auto_reschedule=False,
+    benchmark: RescheduleBenchmark | None = None,
+):
+    if benchmark is None:
+        effective_drs = get_effective_desired_retentions(
+            [prepared.card for prepared, *_rest in prepared_cards],
+            {
+                prepared.card.id: prepared.base_desired_retention
+                for prepared, *_rest in prepared_cards
+            },
+        )
+    else:
+        with benchmark.measure("dynamic_dr_bulk"):
+            effective_drs = get_effective_desired_retentions(
+                [prepared.card for prepared, *_rest in prepared_cards],
+                {
+                    prepared.card.id: prepared.base_desired_retention
+                    for prepared, *_rest in prepared_cards
+                },
+            )
+
+    rescheduled_cards = []
+    filtered_nids = set()
+    updated_count = 0
+    for prepared, did, nid, desired_retention, maximum_interval in prepared_cards:
+        fsrs.desired_retention = desired_retention
+        fsrs.maximum_interval = maximum_interval
+        fsrs.did = did
+        card, interval_updated = finish_reschedule_card(
+            prepared,
+            fsrs,
+            effective_drs.get(prepared.card.id),
+            auto_reschedule=auto_reschedule,
+        )
+        if card is None:
+            continue
+        rescheduled_cards.append(card)
+        if interval_updated:
+            filtered_nids.add(nid)
+            updated_count += 1
+
+    return rescheduled_cards, filtered_nids, updated_count
+
+
+def update_reschedule_progress(cnt: int, total_cnt: int) -> bool:
+    mw.taskman.run_on_main(
+        lambda: mw.progress.update(
+            label=t("reschedule-progress", count=cnt, total=total_cnt),
+            value=cnt,
+            max=total_cnt,
+        )
+    )
+    return mw.progress.want_cancel()
+
+
+def prepare_reschedule_card(
+    cid,
+    base_desired_retention: float,
+    recompute=True,
+) -> PreparedRescheduleCard | None:
     card = mw.col.get_card(cid)
-    base_desired_retention = fsrs.desired_retention
     if recompute:
         memory_state = mw.col.compute_memory_state(cid)
         computed_desired_retention = getattr(memory_state, "desired_retention", None)
@@ -473,7 +564,7 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
         s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
         if s is None or d is None:
-            return None, False
+            return None
         card.memory_state = FSRSMemoryState(
             stability=memory_state.stability,
             difficulty=d,
@@ -491,13 +582,44 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
         s = fsrs_stability_internal(memory_state)
         d = memory_state.difficulty
     else:
-        return None, False
-    effective_dr = get_effective_desired_retention(card, base_desired_retention)
-    fsrs.desired_retention = effective_dr.desired_retention
+        return None
+
+    return PreparedRescheduleCard(
+        card=card,
+        base_desired_retention=base_desired_retention,
+        stability=s,
+        difficulty=d,
+        recompute=recompute,
+    )
+
+
+def finish_reschedule_card(
+    prepared: PreparedRescheduleCard,
+    fsrs: FSRS,
+    effective_dr: EffectiveDesiredRetention | None,
+    auto_reschedule=False,
+):
+    card = prepared.card
+    s = prepared.stability
+    d = prepared.difficulty
+    recompute = prepared.recompute
+    if effective_dr is None:
+        effective_dr = EffectiveDesiredRetention(prepared.base_desired_retention)
+    fsrs.desired_retention = fsrs_adr_desired_retention_for_card(
+        card,
+        s,
+        d,
+        effective_dr.desired_retention,
+    )
+    effective_dr = EffectiveDesiredRetention(
+        desired_retention=fsrs.desired_retention,
+        minimum_interval=effective_dr.minimum_interval,
+        maximum_interval=effective_dr.maximum_interval,
+    )
 
     if card.type == CARD_TYPE_REV:
         fsrs.set_card(card)
-        fsrs.set_fuzz_factor(cid, card.reps)
+        fsrs.set_fuzz_factor(card.id, card.reps)
         card.desired_retention = fsrs.desired_retention
 
         if fsrs.reschedule_threshold > 0 and not (
@@ -508,11 +630,11 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
 
             odds_lower = (1 - fsrs.reschedule_threshold) * odds
             dr_lower = odds_lower / (odds_lower + 1)
-            adjusted_ivl_upper = fsrs_next_interval(cid, s, dr_lower)
+            adjusted_ivl_upper = fsrs_next_interval(card.id, s, dr_lower)
 
             odds_upper = (1 + fsrs.reschedule_threshold) * odds
             dr_upper = odds_upper / (odds_upper + 1)
-            adjusted_ivl_lower = fsrs_next_interval(cid, s, dr_upper)
+            adjusted_ivl_lower = fsrs_next_interval(card.id, s, dr_upper)
 
             if card.ivl >= adjusted_ivl_lower and card.ivl <= adjusted_ivl_upper:
                 if recompute:
@@ -531,6 +653,21 @@ def reschedule_card(cid, fsrs: FSRS, recompute=False, auto_reschedule=False):
             fsrs.update_due_cnt_per_day(due_before, due_after)
 
     return card, True
+
+
+def reschedule_card(cid, fsrs: FSRS, recompute=True, auto_reschedule=False):
+    prepared = prepare_reschedule_card(cid, fsrs.desired_retention, recompute)
+    if prepared is None:
+        return None, False
+    return finish_reschedule_card(
+        prepared,
+        fsrs,
+        get_effective_desired_retention(
+            prepared.card,
+            prepared.base_desired_retention,
+        ),
+        auto_reschedule=auto_reschedule,
+    )
 
 
 def reschedule_browser_selected_cards(browser: browser.Browser):

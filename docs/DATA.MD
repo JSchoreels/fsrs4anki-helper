@@ -23,10 +23,35 @@ those bounds to the rescheduled interval after its normal FSRS interval, fuzz,
 load-balance, and easy-day calculation. Older Dynamic Desired Retention versions
 without the richer API continue to use the desired-retention-only resolver.
 
+During full rescheduling, FSRS Helper prepares eligible cards in batches of up
+to 500 cards. For each batch, it reads the current memory state and base desired
+retention, then calls
+`dynamic_desired_retention.effective_desired_retention_info_for_cards()` when
+that bulk resolver is available. The call passes the current collection, the
+prepared cards, the card-id to base desired-retention mapping, and latest review
+grades when the resolver supports them. If the bulk resolver is missing or
+fails, FSRS Helper falls back to the per-card resolver path.
+
 If the optional add-on is missing, does not expose the resolver, returns `None`,
 or raises an error, FSRS Helper keeps the base deck/preset desired retention.
 
+If the card's deck preset has core Dynamic DR (SSP-MMC) enabled, FSRS Helper
+then treats the resolved desired retention as the target average ADR DR. It reads
+the active FSRS preset through `Collection.fsrs_preset_for_card()` when Anki
+exposes it, so add-on-provided `fsrsPresetOverlay` presets use the same ADR
+policy that Anki core resolves for review scheduling. On older Anki builds, FSRS
+Helper reads the card's deck config instead. It then infers the matching cost
+weight and evaluates the policy with the card's internal stability and
+difficulty. If those ADR fields are missing or invalid, FSRS Helper keeps the
+resolved fixed desired retention.
+
 ## Reschedule Card Update
+
+Before rescheduling an eligible card, FSRS Helper recomputes the card memory
+state through `Collection.compute_memory_state()` and writes the recomputed
+stability, difficulty, internal stability when available, and decay back to the
+card. This keeps full-deck, recent-card, selected-card, and sync-triggered
+rescheduling aligned with Anki core's current FSRS source for the card.
 
 When a review card is rescheduled, FSRS Helper writes the desired retention used
 for the calculation back to `card.desired_retention`, updates the card interval

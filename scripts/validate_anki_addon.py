@@ -12,6 +12,7 @@ REQUIRED_FILES = {
     "__init__.py",
     "utils.py",
     "fsrs_math.py",
+    "fsrs_adr.py",
     "dsr_state.py",
     "sync_hook.py",
     "stats.py",

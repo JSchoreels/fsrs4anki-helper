@@ -31,14 +31,40 @@ except ImportError:
     fsrs_math = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fsrs_math)
 
+try:
+    from . import fsrs_adr
+except ImportError:
+    import importlib.util
+    from pathlib import Path
+
+    fsrs_adr_path = Path(__file__).with_name("fsrs_adr.py")
+    spec = importlib.util.spec_from_file_location("fsrs_adr", fsrs_adr_path)
+    if spec is None or spec.loader is None:
+        raise
+    fsrs_adr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fsrs_adr)
+
 logger = logging.getLogger(__name__)
 _dynamic_dr_warning_logged = False
 _fsrs_source_warning_logged = False
+_adr_warning_logged = False
 _GRADE_BY_BUTTON_CHOSEN = {
     1: "again",
     2: "hard",
     3: "good",
     4: "easy",
+}
+_FSRS_VERSION_TO_CONFIG_VALUE = {
+    "seven": 0,
+    "six": 1,
+    "five": 2,
+    "four": 3,
+}
+_FSRS_VERSION_PARAM_KEYS = {
+    "seven": "fsrsParams7",
+    "six": "fsrsParams6",
+    "five": "fsrsParams5",
+    "four": "fsrsParams4",
 }
 
 
@@ -273,8 +299,7 @@ def fsrs_s90(card_id: int, stability: float) -> int:
 
 
 def fsrs_params_for_card(card: Card):
-    did = card.odid if card.odid else card.did
-    config = mw.col.decks.config_dict_for_deck_id(did)
+    config = fsrs_config_for_card(card)
     fsrs_version = config.get("fsrsVersion", 0)
     if fsrs_version == 1:
         selected = config.get("fsrsParams6", [])
@@ -441,6 +466,99 @@ def get_effective_desired_retention(
     )
 
 
+def get_effective_desired_retentions(
+    cards: list[Card],
+    base_desired_retentions: dict[int, float],
+) -> dict[int, EffectiveDesiredRetention]:
+    if not cards:
+        return {}
+
+    try:
+        import dynamic_desired_retention
+
+        bulk_resolver = getattr(
+            dynamic_desired_retention,
+            "effective_desired_retention_info_for_cards",
+            None,
+        )
+    except ModuleNotFoundError as exc:
+        if exc.name == "dynamic_desired_retention":
+            logger.debug("dynamic desired retention resolver is not installed")
+        else:
+            _log_dynamic_dr_warning_once(
+                "dynamic desired retention resolver import failed: %s", exc
+            )
+        return {
+            card.id: EffectiveDesiredRetention(base_desired_retentions[card.id])
+            for card in cards
+        }
+    except (ImportError, AttributeError) as exc:
+        _log_dynamic_dr_warning_once(
+            "dynamic desired retention resolver is unavailable: %s", exc
+        )
+        return {
+            card.id: EffectiveDesiredRetention(base_desired_retentions[card.id])
+            for card in cards
+        }
+    except Exception:
+        _log_dynamic_dr_warning_once(
+            "dynamic desired retention resolver import failed", exc_info=True
+        )
+        return {
+            card.id: EffectiveDesiredRetention(base_desired_retentions[card.id])
+            for card in cards
+        }
+
+    if not callable(bulk_resolver):
+        return {
+            card.id: get_effective_desired_retention(
+                card, base_desired_retentions[card.id]
+            )
+            for card in cards
+        }
+
+    try:
+        kwargs = {
+            "collection": mw.col,
+            "cards": cards,
+            "current_desired_retentions": base_desired_retentions,
+        }
+        if _resolver_accepts_answer_grades(bulk_resolver):
+            answer_grades = {}
+            for card in cards:
+                try:
+                    answer_grade = latest_review_grade_for_card(card)
+                except Exception:
+                    logger.debug(
+                        "failed to resolve latest review grade for card %s",
+                        getattr(card, "id", None),
+                        exc_info=True,
+                    )
+                    continue
+                if answer_grade is not None:
+                    answer_grades[card.id] = answer_grade
+            if answer_grades:
+                kwargs["answer_grades"] = answer_grades
+        results = bulk_resolver(**kwargs)
+    except Exception:
+        _log_dynamic_dr_warning_once(
+            "dynamic desired retention bulk resolver failed", exc_info=True
+        )
+        return {
+            card.id: get_effective_desired_retention(
+                card, base_desired_retentions[card.id]
+            )
+            for card in cards
+        }
+
+    return {
+        card.id: _normalize_effective_desired_retention_result(
+            results.get(card.id), base_desired_retentions[card.id]
+        )
+        for card in cards
+    }
+
+
 def latest_review_grade_for_card(card: Card) -> str | None:
     revlogs = filter_revlogs(get_revlogs(card.id))
     if not revlogs:
@@ -466,6 +584,89 @@ def _log_dynamic_dr_warning_once(message: str, *args, **kwargs) -> None:
         return
     _dynamic_dr_warning_logged = True
     logger.warning(message, *args, **kwargs)
+
+
+def _log_adr_warning_once(message: str, *args, **kwargs) -> None:
+    global _adr_warning_logged
+    if _adr_warning_logged:
+        return
+    _adr_warning_logged = True
+    logger.warning(message, *args, **kwargs)
+
+
+def fsrs_adr_desired_retention_for_card(
+    card: Card,
+    stability: float,
+    difficulty: float,
+    target_average_desired_retention: float,
+) -> float:
+    config = fsrs_config_for_card(card)
+    try:
+        return fsrs_adr.desired_retention_for_config(
+            config,
+            stability,
+            difficulty,
+            target_average_desired_retention,
+        )
+    except fsrs_adr.AdrConfigError as exc:
+        _log_adr_warning_once(
+            "FSRS ADR is enabled for card %s, but policy/calibration fields "
+            "are unusable: %s; using target average desired retention",
+            getattr(card, "id", None),
+            exc,
+        )
+        return target_average_desired_retention
+
+
+def fsrs_config_for_card(card: Card):
+    preset_for_card = getattr(mw.col, "fsrs_preset_for_card", None)
+    if callable(preset_for_card):
+        try:
+            return _fsrs_preset_as_config(preset_for_card(card.id))
+        except Exception:
+            _log_fsrs_source_warning_once(
+                "failed to resolve active FSRS preset for card %s; using deck config",
+                getattr(card, "id", None),
+                exc_info=True,
+            )
+
+    did = card.odid if getattr(card, "odid", 0) else card.did
+    return mw.col.decks.config_dict_for_deck_id(did)
+
+
+def _fsrs_preset_as_config(preset):
+    fsrs_version = getattr(preset, "fsrs_version", "seven")
+    config = {
+        "fsrsVersion": _FSRS_VERSION_TO_CONFIG_VALUE[fsrs_version],
+        "desiredRetention": getattr(preset, "desired_retention"),
+        "historicalRetention": getattr(preset, "historical_retention", 0.9),
+        "ignoreRevlogsBeforeDate": getattr(preset, "ignore_revlogs_before_date", ""),
+    }
+    config[_FSRS_VERSION_PARAM_KEYS[fsrs_version]] = list(getattr(preset, "params", []))
+    if getattr(preset, "fsrs_dynamic_desired_retention_enabled", False):
+        config.update(
+            {
+                "fsrsDynamicDesiredRetentionEnabled": True,
+                "fsrsDynamicDesiredRetentionParams": list(
+                    getattr(preset, "fsrs_dynamic_desired_retention_params", [])
+                ),
+                "fsrsDynamicDesiredRetentionWeights": list(
+                    getattr(preset, "fsrs_dynamic_desired_retention_weights", [])
+                ),
+                "fsrsDynamicDesiredRetentionAvgDrs": list(
+                    getattr(preset, "fsrs_dynamic_desired_retention_avg_drs", [])
+                ),
+                "fsrsDynamicDesiredRetentionMin": getattr(
+                    preset, "fsrs_dynamic_desired_retention_min", 0.0
+                ),
+                "fsrsDynamicDesiredRetentionMax": getattr(
+                    preset, "fsrs_dynamic_desired_retention_max", 0.0
+                ),
+            }
+        )
+    else:
+        config["fsrsDynamicDesiredRetentionEnabled"] = False
+    return config
 
 
 def get_effective_dr(card: Card, base_desired_retention: float) -> float:
@@ -592,3 +793,12 @@ def _resolver_accepts_answer_grade(resolver) -> bool:
         if parameter.kind == inspect.Parameter.VAR_KEYWORD:
             return True
     return "answer_grade" in signature.parameters
+
+
+def _resolver_accepts_answer_grades(resolver) -> bool:
+    try:
+        signature = inspect.signature(resolver)
+    except (TypeError, ValueError):
+        return False
+
+    return "answer_grades" in signature.parameters

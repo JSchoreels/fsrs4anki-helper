@@ -114,6 +114,68 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
         self.assertIsNone(result.minimum_interval)
         self.assertIsNone(result.maximum_interval)
 
+    def test_get_effective_desired_retentions_uses_bulk_resolver(self):
+        calls = []
+        cards = [types.SimpleNamespace(id=1), types.SimpleNamespace(id=2)]
+        collection = types.SimpleNamespace(
+            get_review_logs=lambda cid: [
+                types.SimpleNamespace(
+                    button_chosen=1 if cid == 1 else 3,
+                    review_kind=1,
+                )
+            ]
+        )
+        self.utils.mw.col = collection
+        module = types.ModuleType("dynamic_desired_retention")
+
+        def effective_desired_retention_info_for_cards(
+            *,
+            collection,
+            cards,
+            current_desired_retentions,
+            answer_grades=None,
+        ):
+            calls.append(
+                {
+                    "collection": collection,
+                    "card_ids": [card.id for card in cards],
+                    "current_desired_retentions": current_desired_retentions,
+                    "answer_grades": answer_grades,
+                }
+            )
+            return {
+                1: types.SimpleNamespace(
+                    desired_retention=0.91,
+                    minimum_interval=2,
+                    maximum_interval=30,
+                ),
+                2: types.SimpleNamespace(
+                    desired_retention=0.82,
+                    minimum_interval=None,
+                    maximum_interval=None,
+                ),
+            }
+
+        module.effective_desired_retention_info_for_cards = (
+            effective_desired_retention_info_for_cards
+        )
+        sys.modules["dynamic_desired_retention"] = module
+
+        results = self.utils.get_effective_desired_retentions(
+            cards,
+            {1: 0.9, 2: 0.8},
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertIs(calls[0]["collection"], collection)
+        self.assertEqual(calls[0]["card_ids"], [1, 2])
+        self.assertEqual(calls[0]["current_desired_retentions"], {1: 0.9, 2: 0.8})
+        self.assertEqual(calls[0]["answer_grades"], {1: "again", 2: "good"})
+        self.assertEqual(results[1].desired_retention, 0.91)
+        self.assertEqual(results[1].minimum_interval, 2)
+        self.assertEqual(results[1].maximum_interval, 30)
+        self.assertEqual(results[2].desired_retention, 0.82)
+
     def test_apply_effective_dr_interval_bounds(self):
         self.assertEqual(
             self.utils.apply_effective_dr_interval_bounds(
@@ -222,6 +284,82 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
         sys.modules["dynamic_desired_retention"] = module
 
         self.assertEqual(self.utils.get_card_effective_dr(card, 0.9), 0.87)
+
+    def test_core_adr_policy_uses_preset_config(self):
+        card = types.SimpleNamespace(id=123, did=1, odid=0)
+        config = {
+            "fsrsDynamicDesiredRetentionEnabled": True,
+            "fsrsDynamicDesiredRetentionParams": [0.0] * 15,
+            "fsrsDynamicDesiredRetentionWeights": [0.0, 15.0],
+            "fsrsDynamicDesiredRetentionAvgDrs": [0.9, 0.8],
+            "fsrsDynamicDesiredRetentionMin": 0.7,
+            "fsrsDynamicDesiredRetentionMax": 0.9,
+        }
+        self.utils.mw.col = types.SimpleNamespace(
+            decks=types.SimpleNamespace(config_dict_for_deck_id=lambda _did: config)
+        )
+
+        desired_retention = self.utils.fsrs_adr_desired_retention_for_card(
+            card,
+            stability=10.0,
+            difficulty=5.0,
+            target_average_desired_retention=0.85,
+        )
+
+        self.assertAlmostEqual(desired_retention, 0.7917027200090815)
+
+    def test_core_adr_policy_uses_active_preset_api(self):
+        card = types.SimpleNamespace(id=123, did=1, odid=0)
+        preset = types.SimpleNamespace(
+            fsrs_version="seven",
+            params=[0.0] * 21,
+            desired_retention=0.9,
+            historical_retention=0.9,
+            ignore_revlogs_before_date="",
+            fsrs_dynamic_desired_retention_enabled=True,
+            fsrs_dynamic_desired_retention_params=[0.0] * 15,
+            fsrs_dynamic_desired_retention_weights=[0.0, 15.0],
+            fsrs_dynamic_desired_retention_avg_drs=[0.9, 0.8],
+            fsrs_dynamic_desired_retention_min=0.7,
+            fsrs_dynamic_desired_retention_max=0.9,
+        )
+        self.utils.mw.col = types.SimpleNamespace(
+            fsrs_preset_for_card=lambda cid: preset,
+            decks=types.SimpleNamespace(
+                config_dict_for_deck_id=lambda _did: {
+                    "fsrsDynamicDesiredRetentionEnabled": False
+                }
+            ),
+        )
+
+        desired_retention = self.utils.fsrs_adr_desired_retention_for_card(
+            card,
+            stability=10.0,
+            difficulty=5.0,
+            target_average_desired_retention=0.85,
+        )
+
+        self.assertAlmostEqual(desired_retention, 0.7917027200090815)
+
+    def test_core_adr_policy_keeps_target_when_disabled(self):
+        card = types.SimpleNamespace(id=123, did=1, odid=0)
+        self.utils.mw.col = types.SimpleNamespace(
+            decks=types.SimpleNamespace(
+                config_dict_for_deck_id=lambda _did: {
+                    "fsrsDynamicDesiredRetentionEnabled": False
+                }
+            )
+        )
+
+        self.assertEqual(
+            self.utils.fsrs_adr_desired_retention_for_card(
+                card,
+                stability=10.0,
+                difficulty=5.0,
+                target_average_desired_retention=0.85,
+            ),
+            0.85,
+        )
 
 
 if __name__ == "__main__":

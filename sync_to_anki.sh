@@ -18,6 +18,7 @@ rsync -a \
   "$ROOT/configuration.py" \
   "$ROOT/dsr_state.py" \
   "$ROOT/fsrs_math.py" \
+  "$ROOT/fsrs_adr.py" \
   "$ROOT/i18n.py" \
   "$ROOT/License" \
   "$ROOT/manifest.json" \
