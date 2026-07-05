@@ -267,7 +267,7 @@ def fsrs_current_retrievability(card_id: int, stability: float, elapsed_days: fl
     # Fallback for Anki builds that don't expose backend FSRS math APIs.
     card = mw.col.get_card(card_id)
     params = fsrs_params_for_card(card)
-    if len(params) >= 35:
+    if len(params) in (34, 35):
         return fsrs_math.fsrs7_forgetting_curve(elapsed_days, stability, params)
     decay = fsrs_scalar_decay_for_params(params, card)
     return fsrs_math.power_forgetting_curve(elapsed_days, stability, decay)
@@ -321,7 +321,7 @@ def fsrs_params_for_card(card: Card):
 def fsrs_params_usable(params) -> bool:
     return (
         isinstance(params, list)
-        and len(params) in (17, 19, 21, 35)
+        and len(params) in (17, 19, 21, 34, 35)
         and all(isinstance(value, (float, int)) and math.isfinite(value) for value in params)
     )
 

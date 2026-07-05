@@ -1,4 +1,5 @@
 from typing import Sequence
+import math
 
 DEFAULT_DECAY = -0.2
 S_MIN = 0.0001
@@ -15,7 +16,37 @@ def next_interval(s: float, r: float, decay: float = DEFAULT_DECAY) -> int:
     return max(1, int(round(ivl)))
 
 
-def fsrs7_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float:
+FSRS7_PARAM_LEN = 34
+LEGACY_FSRS7_PREVIEW_PARAM_LEN = 35
+
+
+def _final_fsrs7_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float:
+    s = max(float(s), S_MIN)
+    t = max(float(t), 0.0)
+    s_fast = s
+    difficulty = 5.0
+
+    decay1_mag = min(max(float(params[23]) * (s_fast ** (float(params[33]) - 0.3)), 0.01), 0.95)
+    decay1 = -decay1_mag
+    factor1 = math.exp(min(math.log(float(params[25])) / decay1, 60.0)) - 1.0
+    r1 = (1.0 + factor1 * (t / s_fast)) ** decay1
+
+    decay2 = -min(max(float(params[24]), 0.01), 0.95)
+    factor2 = float(params[26]) ** (1.0 / decay2) - 1.0
+    d_timescale = math.exp((difficulty - 5.0) * (float(params[32]) - 0.3))
+    r2 = (1.0 + factor2 * d_timescale * (t / s)) ** decay2
+
+    weight1 = float(params[27]) * (s_fast ** (-float(params[29])))
+    weight2 = (
+        float(params[28])
+        * (s ** float(params[30]))
+        * math.exp((difficulty - 5.0) * (float(params[31]) - 0.5))
+    )
+    retention = (weight1 * r1 + weight2 * r2) / (weight1 + weight2)
+    return retention * (1.0 - 2e-5) + 1e-5
+
+
+def _legacy_fsrs7_preview_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float:
     s = max(float(s), S_MIN)
     t_over_s = max(float(t), 0.0) / s
 
@@ -34,6 +65,11 @@ def fsrs7_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float
 
     return (weight1 * r1 + weight2 * r2) / (weight1 + weight2)
 
+
+def fsrs7_forgetting_curve(t: float, s: float, params: Sequence[float]) -> float:
+    if len(params) == LEGACY_FSRS7_PREVIEW_PARAM_LEN:
+        return _legacy_fsrs7_preview_forgetting_curve(t, s, params)
+    return _final_fsrs7_forgetting_curve(t, s, params)
 
 def fsrs7_next_interval(
     stability: float, desired_retention: float, params: Sequence[float]
@@ -72,6 +108,6 @@ def interval_for_target_retrievability(
     params: Sequence[float] | None = None,
     decay: float = DEFAULT_DECAY,
 ) -> int:
-    if params is not None and len(params) >= 35:
+    if params is not None and len(params) in (FSRS7_PARAM_LEN, LEGACY_FSRS7_PREVIEW_PARAM_LEN):
         return fsrs7_next_interval(stability, desired_retention, params)
     return next_interval(stability, desired_retention, decay)
