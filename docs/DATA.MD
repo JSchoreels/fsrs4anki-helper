@@ -79,3 +79,12 @@ stability. New card data stores that value in `card.data.s_int`, exposed in
 Python as `memory_state.stability_internal`. When `s_int` or
 `stability_internal` is missing, FSRS Helper falls back to `s`/`stability` for
 legacy card data.
+
+The shared interval wrapper passes internal stability to Anki's
+`fsrs_interval_at_retrievability()` API. It must not pass it to
+`fsrs_next_interval()`, whose contract on the S90 fork expects displayed S90;
+mixing these values can turn a short overdue interval into months. If the
+internal-stability API is absent, the wrapper uses the existing local math.
+Both paths keep the existing minimum interval of one day. These scalar helpers
+remain FSRS-7 approximations with difficulty 5 and equal fast/slow stability;
+they do not reconstruct the complete FSRS-7 state.

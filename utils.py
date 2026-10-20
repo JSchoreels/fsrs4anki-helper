@@ -274,11 +274,13 @@ def fsrs_current_retrievability(card_id: int, stability: float, elapsed_days: fl
 
 
 def fsrs_next_interval(card_id: int, stability: float, desired_retention: float) -> int:
-    if hasattr(mw.col, "fsrs_next_interval"):
-        interval = mw.col.fsrs_next_interval(
+    # Callers pass internal stability. fsrs_next_interval() in the S90 fork
+    # instead interprets its stability argument as the displayed S90 value.
+    if hasattr(mw.col, "fsrs_interval_at_retrievability"):
+        interval = mw.col.fsrs_interval_at_retrievability(
             card_id=card_id,
             stability=stability,
-            desired_retention=desired_retention,
+            target_retrievability=desired_retention,
         )
         return max(1, int(round(interval)))
 

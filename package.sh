@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ADDON_DIR="${1:-.}"
-OUT_DIR="${2:-.}"
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ADDON_DIR="${1:-$SCRIPT_DIR}"
+OUT_DIR="${2:-$SCRIPT_DIR}"
 ADDON_NAME="fsrs4anki-helper"
 
 if [[ ! -d "$ADDON_DIR" ]]; then

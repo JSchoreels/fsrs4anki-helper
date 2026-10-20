@@ -54,6 +54,35 @@ class TestDynamicDesiredRetentionIntegration(unittest.TestCase):
     def tearDown(self):
         sys.modules.pop("dynamic_desired_retention", None)
 
+    def test_next_interval_passes_internal_stability_to_internal_api(self):
+        calls = []
+
+        def internal_interval(**kwargs):
+            calls.append(kwargs)
+            return 0.25
+
+        self.utils.mw.col = types.SimpleNamespace(
+            fsrs_interval_at_retrievability=internal_interval,
+            fsrs_next_interval=lambda **_kwargs: self.fail("S90 API called"),
+        )
+
+        self.assertEqual(self.utils.fsrs_next_interval(123, 2.2635, 0.74116), 1)
+        self.assertEqual(calls, [{
+            "card_id": 123,
+            "stability": 2.2635,
+            "target_retrievability": 0.74116,
+        }])
+
+    def test_next_interval_uses_local_math_without_internal_api(self):
+        self.utils.mw.col = types.SimpleNamespace(
+            get_card=lambda _cid: object(),
+            fsrs_next_interval=lambda **_kwargs: self.fail("S90 API called"),
+        )
+        self.utils.fsrs_params_for_card = lambda _card: []
+        self.utils.fsrs_scalar_decay_for_params = lambda _params, _card: -0.5
+
+        self.assertEqual(self.utils.fsrs_next_interval(123, 10.0, 0.9), 10)
+
     def test_get_effective_dr_falls_back_when_resolver_is_missing(self):
         sys.modules.pop("dynamic_desired_retention", None)
 
