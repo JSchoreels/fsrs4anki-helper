@@ -169,6 +169,8 @@ By default, mature cards are defined as cards with an interval of 21 days or lon
 
 This feature allows you to correct historical misuse of the Hard button by converting Hard reviews (ease = 2) to Again reviews (ease = 1) within a specified date range. This can help improve the accuracy of your FSRS parameters and scheduling. You can also undo the remedy operation if needed.
 
+The action in the Tools menu applies to all decks. The entry in the deck browser gear menu limits the remedy to that deck and its subdecks. For a filtered deck, it applies to the cards currently in that deck. For a normal deck, it also includes its cards temporarily moved into filtered decks.
+
 **Important:** This feature modifies your review history. It is recommended to create a backup before using this feature. You can undo this operation if you have the remedy record file.
 
 ## Reset
@@ -192,8 +194,18 @@ The add-on provides two reset options:
 - **Show true retention:** When enabled, this option adds a "True Retention" section to the statistics page. True retention is the pass rate calculated only on cards with intervals greater than or equal to one day, providing a better indicator of learning quality than the Again rate.
 - **Reschedule set due date:** When enabled, this option allows rescheduling to overwrite cards that have manually set due dates. By default, cards with manually set due dates are skipped during rescheduling.
 - **Visualize schedule:** Opens a web-based visualization tool that shows your FSRS schedule based on your current parameters and desired retention.
-- **Export dataset:** Exports your review history dataset for research purposes. The exported file is saved in the add-on's `user_files` folder.
+- **Export revlog to disk:** Exports your review history (revlog) to a file in the add-on's `user_files` folder. To donate your collection to research, use the campaign below.
 - **Browser custom columns:** The add-on adds a "Target R" (Target Retrievability) column to the card browser, showing the predicted retrievability for each card.
+
+## Donate your collection for research
+
+The add-on adds a **Tools → FSRS Helper → Anki-RWKV data campaign** menu for the [Anki-RWKV data campaign](https://jschoreels.github.io/anki-rwkv/donations.html), which collects review histories to train and release open-source scheduling models. The trained models are published under the [MIT License](https://opensource.org/license/mit). Uploads train the models; they are published in a public dataset under the MIT License only if you tick the optional publication checkbox in the invitation. The choice applies to each upload, so leaving it unticked keeps that upload private without affecting earlier ones; to withdraw uploads you already allowed, contact the campaign (DM @SoundJona on Discord with your campaign ID). The campaign needs Anki 24.11 or later: older versions show no campaign, and monthly uploads set up earlier stop there. After you open a profile, the add-on may invite you to upload a copy of your review history. Nothing is uploaded unless you choose **Upload my review history**.
+
+- **What is shared.** Open **Sharing preferences** in that menu to choose the home decks and note types to include. A card and its review history are included only when both its deck and note type are checked; cards in filtered decks count under their home deck. The upload is the review history of those cards (grades, intervals, answer times), with card, note, deck and preset IDs and the deck hierarchy. Note text, card templates, tags, card scheduling state, the names of decks, presets and note types, and media files are never shared. **Reviews included** shows how many graded reviews match your selection.
+- **How it is sent.** The add-on writes Anki's research dataset export (a `.revlog` file), keeps only the selected cards with their review history, and uploads it to the campaign's Dropbox file request. Files over 150 MB are sent in chunks through the campaign's Cloudflare service to Dropbox. A random ID is stored in your collection and synced, so donations from your devices can be grouped; it is sent with the upload, not written into the file.
+- **Monthly uploads.** You can opt in to an automatic upload every month, which uses your saved sharing preferences without asking for confirmation. After a manual upload, the invitation comes back a month later instead, so you can review your sharing preferences first. Automatic uploads pause whenever the consent wording changes (including those set up in 26.11.30) until you have seen the invitation again; each automatic upload uses your saved publication choice. **Switch from automatic uploads to monthly reminders** in that menu turns automatic uploads off; **Don't remind me** in the invitation stops the reminders.
+
+If you use the Anki-RWKV build of Anki, which has the same campaign built in, the add-on leaves the campaign to Anki and adds nothing. For details and the campaign's progress, see **Campaign details and progress** in that menu.
 
 # Mechanism
 

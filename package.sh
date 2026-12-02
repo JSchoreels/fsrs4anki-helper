@@ -41,6 +41,7 @@ rm -f "$OUT_FILE"
         browser/custom_columns.py \
         browser/sort_order.py \
         schedule/ \
+        campaign/ \
         locale/ \
         docs/ \
         python_i18n/i18n/ \

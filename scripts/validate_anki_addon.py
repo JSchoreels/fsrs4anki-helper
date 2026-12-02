@@ -34,6 +34,7 @@ REQUIRED_FILES = {
     "schedule/reschedule.py",
     "schedule/reset.py",
     "schedule/schedule_break.py",
+    "campaign/__init__.py",
     "locale/en_US.json",
     "python_i18n/i18n/__init__.py",
     "manifest.json",

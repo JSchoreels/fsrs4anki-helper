@@ -26,6 +26,7 @@ from .stats import init_stats
 from .browser.browser import init_browser
 from .configuration import Config, run_on_configuration_change
 from .i18n import t
+from .campaign import setup as setup_campaign
 
 """
 Acknowledgement to Arthur Milchior, Carlos Duarte and oakkitten.
@@ -190,6 +191,7 @@ menu_clear_manual_rescheduling = build_action(
 menu_disperse_siblings = build_action(disperse_siblings, t("disperse-all-siblings"))
 
 menu_remedy_hard_misuse = build_action(remedy_hard_misuse, t("remedy"))
+add_action_to_gear(remedy_hard_misuse, t("remedy-this-deck"))
 
 menu_undo_remedy = build_action(undo_remedy, t("undo"))
 
@@ -241,7 +243,7 @@ def export_dataset(did=None):
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_files.absolute())))
 
 
-menu_export_dataset = build_action(export_dataset, t("export-dataset"))
+menu_export_dataset = build_action(export_dataset, t("export-revlog"))
 
 
 def pass_fail(did=None):
@@ -346,3 +348,5 @@ init_stats()
 init_browser()
 init_review_hook()
 init_dsr_status_hook()
+
+setup_campaign(__name__, menu_for_helper, menu_export_dataset)
